@@ -1393,12 +1393,15 @@ function PendaftarView({ data, setData, onDelete }: any) {
                 </div>
 
                 <div className="space-y-4 p-4 border border-slate-100 rounded-xl bg-slate-50/50">
-                  <h4 className="font-semibold text-slate-700 border-b pb-2">7. Keluarga/Saudara Terdekat (Bisa Dihubungi)</h4>
+                  <div className="flex items-center justify-between border-b pb-2">
+                    <h4 className="font-semibold text-slate-700">7. Keluarga/Saudara Terdekat (Bisa Dihubungi)</h4>
+                    <span className="text-xs font-medium text-slate-500 bg-white px-2.5 py-1 rounded-md border border-slate-200">Opsional</span>
+                  </div>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <Input label="a. Nama" value={formData.emergencyContact.name} onChange={(e: any) => setFormData({...formData, emergencyContact: {...formData.emergencyContact, name: e.target.value}})} required />
-                    <Textarea label="b. Alamat" rows={2} value={formData.emergencyContact.address} onChange={(e: any) => setFormData({...formData, emergencyContact: {...formData.emergencyContact, address: e.target.value}})} required />
-                    <Input label="c. Hubungan Keluarga" value={formData.emergencyContact.relation} onChange={(e: any) => setFormData({...formData, emergencyContact: {...formData.emergencyContact, relation: e.target.value}})} required />
-                    <Input label="d. Telepon" value={formData.emergencyContact.phone} onChange={(e: any) => setFormData({...formData, emergencyContact: {...formData.emergencyContact, phone: e.target.value}})} required />
+                    <Input label="a. Nama" value={formData.emergencyContact.name} onChange={(e: any) => setFormData({...formData, emergencyContact: {...formData.emergencyContact, name: e.target.value}})} placeholder="Kosongkan jika tidak ada" />
+                    <Textarea label="b. Alamat" rows={2} value={formData.emergencyContact.address} onChange={(e: any) => setFormData({...formData, emergencyContact: {...formData.emergencyContact, address: e.target.value}})} placeholder="Kosongkan jika tidak ada" />
+                    <Input label="c. Hubungan Keluarga" value={formData.emergencyContact.relation} onChange={(e: any) => setFormData({...formData, emergencyContact: {...formData.emergencyContact, relation: e.target.value}})} placeholder="Kosongkan jika tidak ada" />
+                    <Input label="d. Telepon" value={formData.emergencyContact.phone} onChange={(e: any) => setFormData({...formData, emergencyContact: {...formData.emergencyContact, phone: e.target.value}})} placeholder="Kosongkan jika tidak ada" />
                   </div>
                 </div>
               </div>
