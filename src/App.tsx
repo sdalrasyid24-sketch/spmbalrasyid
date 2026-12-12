@@ -4,7 +4,7 @@ import {
   Plus, Search, CheckCircle, XCircle, AlertCircle, Save, UserPlus, 
   BookOpen, ChevronRight, FileArchive, ChevronLeft, Download, Check, 
   ChevronDown, Layers, FileCheck, Clock, ArrowRight, Activity, Trash2, Edit, CalendarDays,
-  Lock, User, Eye, EyeOff, LogOut, ShieldCheck, Sparkles, ClipboardList
+  Lock, User, Eye, EyeOff, LogOut, ShieldCheck, Sparkles, ClipboardList, MessageCircle, Copy
 } from 'lucide-react';
 import { firestoreService, initialDefaultSettings } from './services/firestoreService.ts';
 import { PWAInstallButton } from './components/PWAInstallButton.tsx';
@@ -1192,6 +1192,86 @@ function PendaftarView({ data, setData, onSave, onDelete }: any) {
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saveFeedback, setSaveFeedback] = useState<{ type: 'success' | 'offline'; text: string } | null>(null);
+  const [waTarget, setWaTarget] = useState<any>(null);
+  const [waMessage, setWaMessage] = useState('');
+  const [waCopied, setWaCopied] = useState(false);
+
+  const WA_GROUP_LINK = 'https://chat.whatsapp.com/JbS6Ggk7S642Nt1UxfOKhy?s=cl&p=a&iam=2';
+
+  const formatWhatsAppNumber = (rawPhone?: string) => {
+    const digits = String(rawPhone || '').replace(/\D/g, '');
+    if (digits.length < 8) return '';
+    if (digits.startsWith('0')) return `62${digits.slice(1)}`;
+    if (digits.startsWith('8')) return `62${digits}`;
+    return digits;
+  };
+
+  const buildWaGroupInviteMessage = (reg: any) => {
+    const studentName = reg?.name || 'Calon Murid Baru';
+    const regNum = reg?.regNumber ? ` (No. Pendaftaran: ${reg.regNumber})` : '';
+    return [
+      `Assalamu'alaikum Warahmatullahi Wabarakatuh.`,
+      ``,
+      `Yth. Bapak/Ibu Orang Tua/Wali dari ananda *${studentName}*${regNum},`,
+      ``,
+      `Terima kasih telah mendaftarkan putra/putri Bapak/Ibu pada SPMB SD Al-Rasyid Pekanbaru.`,
+      ``,
+      `Kami mengundang Bapak/Ibu untuk bergabung ke Grup WhatsApp Resmi Informasi SPMB SD Al-Rasyid Pekanbaru agar dapat memperoleh informasi terbaru mengenai jadwal ujian, pengumuman, serta informasi penting lainnya seputar SPMB melalui tautan berikut:`,
+      ``,
+      WA_GROUP_LINK,
+      ``,
+      `Atas perhatian dan kerja samanya, kami ucapkan terima kasih.`,
+      `Wassalamu'alaikum Warahmatullahi Wabarakatuh.`,
+      ``,
+      `Panitia SPMB SD Al-Rasyid Pekanbaru`,
+    ].join('\n');
+  };
+
+  const buildWaUrl = (rawPhone: string, message: string) => {
+    const normalized = formatWhatsAppNumber(rawPhone);
+    const encoded = encodeURIComponent(message);
+    return normalized
+      ? `https://wa.me/${normalized}?text=${encoded}`
+      : `https://wa.me/?text=${encoded}`;
+  };
+
+  const getRegPhones = (reg: any) => {
+    const fatherRaw = String(reg?.fatherPhone || reg?.parent?.fatherPhone || '').trim();
+    const motherRaw = String(reg?.motherPhone || reg?.parent?.motherPhone || '').trim();
+    const legacyRaw = String(reg?.phone || '').trim();
+    const list: { label: string; name?: string; raw: string; normalized: string }[] = [];
+
+    const fatherNorm = formatWhatsAppNumber(fatherRaw);
+    const motherNorm = formatWhatsAppNumber(motherRaw);
+    const legacyNorm = formatWhatsAppNumber(legacyRaw);
+
+    if (fatherNorm) {
+      list.push({ label: 'No. Ayah', name: reg?.parent?.fatherName, raw: fatherRaw, normalized: fatherNorm });
+    }
+    if (motherNorm && motherNorm !== fatherNorm) {
+      list.push({ label: 'No. Ibu', name: reg?.parent?.motherName, raw: motherRaw, normalized: motherNorm });
+    }
+    if (list.length === 0 && legacyNorm) {
+      list.push({ label: 'No. Telepon Orang Tua', raw: legacyRaw, normalized: legacyNorm });
+    }
+    return list;
+  };
+
+  const openWaModal = (reg: any) => {
+    setWaTarget(reg);
+    setWaMessage(buildWaGroupInviteMessage(reg));
+    setWaCopied(false);
+  };
+
+  const handleCopyWaMessage = async () => {
+    try {
+      await navigator.clipboard.writeText(waMessage);
+      setWaCopied(true);
+      window.setTimeout(() => setWaCopied(false), 2500);
+    } catch {
+      // Ignore clipboard permission errors on restricted contexts
+    }
+  };
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -1663,13 +1743,43 @@ function PendaftarView({ data, setData, onSave, onDelete }: any) {
                         {isLengkap ? 'Persyaratan Lengkap' : 'Persyaratan Belum Lengkap'}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-right space-x-2">
-                      <button onClick={() => handleEdit(reg)} className="p-1.5 text-blue-600 hover:bg-blue-50 rounded-md transition-colors" title="Edit Data">
-                        <Edit size={18} />
-                      </button>
-                      <button onClick={() => setDeleteTarget(reg)} className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-md transition-colors" title="Hapus Data">
-                        <Trash2 size={18} />
-                      </button>
+                    <td className="px-4 py-3 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        {(() => {
+                          const phones = getRegPhones(reg);
+                          if (phones.length === 1) {
+                            return (
+                              <a
+                                href={buildWaUrl(phones[0].raw, buildWaGroupInviteMessage(reg))}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-md transition-colors"
+                                title={`Kirim undangan Grup WA ke ${phones[0].label} (${phones[0].raw})`}
+                              >
+                                <MessageCircle size={15} />
+                                <span>WA</span>
+                              </a>
+                            );
+                          }
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => openWaModal(reg)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-md transition-colors"
+                              title="Kirim undangan Grup WA SPMB"
+                            >
+                              <MessageCircle size={15} />
+                              <span>WA</span>
+                            </button>
+                          );
+                        })()}
+                        <button onClick={() => handleEdit(reg)} className="p-1.5 text-blue-600 hover:bg-blue-50 rounded-md transition-colors" title="Edit Data">
+                          <Edit size={18} />
+                        </button>
+                        <button onClick={() => setDeleteTarget(reg)} className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-md transition-colors" title="Hapus Data">
+                          <Trash2 size={18} />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 )
@@ -1698,6 +1808,110 @@ function PendaftarView({ data, setData, onSave, onDelete }: any) {
                 {isDeleting ? 'Menghapus...' : 'Ya, Hapus Permanen'}
               </Button>
             </div>
+          </div>
+        </div>
+      )}
+      {/* Modal Kirim Undangan Grup WhatsApp */}
+      {waTarget && (
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-in fade-in">
+          <div className="bg-white rounded-2xl shadow-xl max-w-lg w-full p-6 animate-in zoom-in-95 duration-200">
+            <div className="flex items-start justify-between mb-4">
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-xl bg-emerald-100 flex items-center justify-center text-emerald-600 flex-shrink-0">
+                  <MessageCircle size={22} />
+                </div>
+                <div>
+                  <h3 className="text-lg font-bold text-slate-800">Kirim Undangan Grup WA</h3>
+                  <p className="text-xs text-slate-500">
+                    {waTarget.name} {waTarget.regNumber ? `(${waTarget.regNumber})` : ''}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setWaTarget(null)}
+                className="p-1 text-slate-400 hover:text-slate-600 rounded-lg"
+                aria-label="Tutup"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {(() => {
+              const phones = getRegPhones(waTarget);
+              return (
+                <div className="space-y-4">
+                  <div>
+                    <label className="text-xs font-semibold text-slate-600 block mb-1.5">
+                      Isi Pesan Undangan (dapat disesuaikan sebelum dikirim)
+                    </label>
+                    <textarea
+                      rows={8}
+                      value={waMessage}
+                      onChange={(e) => setWaMessage(e.target.value)}
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-700 leading-relaxed focus:bg-white focus:border-emerald-500 focus:outline-none focus:ring-4 focus:ring-emerald-500/10"
+                    />
+                  </div>
+
+                  {phones.length > 0 ? (
+                    <div className="space-y-2">
+                      <p className="text-xs font-semibold text-slate-600">Pilih Nomor Tujuan WhatsApp:</p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        {phones.map((p) => (
+                          <a
+                            key={p.normalized}
+                            href={buildWaUrl(p.raw, waMessage)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={() => setWaTarget(null)}
+                            className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold shadow-sm transition-colors"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <MessageCircle size={17} className="flex-shrink-0" />
+                              <div className="text-left min-w-0">
+                                <div className="text-xs font-bold leading-tight">{p.label}</div>
+                                <div className="text-[11px] font-normal text-emerald-100 truncate">{p.raw}</div>
+                              </div>
+                            </div>
+                            <ArrowRight size={15} className="flex-shrink-0 ml-2" />
+                          </a>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 space-y-2">
+                      <p>
+                        Nomor telepon Ayah maupun Ibu belum diinput untuk peserta ini. Anda tetap bisa membuka WhatsApp dan memilih kontak secara manual.
+                      </p>
+                      <a
+                        href={buildWaUrl('', waMessage)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => setWaTarget(null)}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold transition-colors"
+                      >
+                        <MessageCircle size={15} />
+                        Buka WhatsApp (Pilih Kontak Manual)
+                      </a>
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between pt-2 border-t border-slate-100">
+                    <button
+                      type="button"
+                      onClick={handleCopyWaMessage}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-800 hover:bg-slate-100 rounded-lg transition-colors"
+                    >
+                      {waCopied ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
+                      {waCopied ? 'Pesan Disalin' : 'Salin Pesan'}
+                    </button>
+                    <Button variant="ghost" size="sm" onClick={() => setWaTarget(null)}>
+                      Tutup
+                    </Button>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         </div>
       )}
