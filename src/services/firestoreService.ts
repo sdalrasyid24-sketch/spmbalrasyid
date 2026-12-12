@@ -3,11 +3,7 @@ import {
   doc,
   setDoc,
   deleteDoc,
-  getDocs,
   onSnapshot,
-  query,
-  orderBy,
-  serverTimestamp,
 } from 'firebase/firestore';
 import { db } from '../lib/firebase.ts';
 import { handleFirestoreError, OperationType } from '../lib/firestoreErrors.ts';
@@ -17,6 +13,31 @@ const ROMBELS_COLLECTION = 'rombels';
 const EXAM_GROUPS_COLLECTION = 'exam_groups';
 const SETTINGS_COLLECTION = 'school_settings';
 const SETTINGS_DOC_ID = 'config';
+
+/**
+ * Recursively removes `undefined` values so Firestore `setDoc` never rejects
+ * payloads containing optional or partially edited fields.
+ */
+function sanitizeForFirestore<T>(value: T): T {
+  if (value === undefined) {
+    return null as unknown as T;
+  }
+  if (value === null || typeof value !== 'object') {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value
+      .filter((item) => item !== undefined)
+      .map((item) => sanitizeForFirestore(item)) as unknown as T;
+  }
+  const result: Record<string, any> = {};
+  for (const [key, val] of Object.entries(value as Record<string, any>)) {
+    if (val !== undefined) {
+      result[key] = sanitizeForFirestore(val);
+    }
+  }
+  return result as T;
+}
 
 export const initialDefaultSettings = {
   tahunAjaran: '2024/2025',
@@ -66,16 +87,35 @@ export const firestoreService = {
     );
   },
 
-  async saveRegistration(item: any): Promise<void> {
+  async saveRegistration(item: any): Promise<{ id: any; _docId: string; queuedOffline: boolean }> {
     const { _docId, ...cleanItem } = item;
-    const docId = String(_docId || cleanItem.id || Date.now());
+    const normalizedId =
+      cleanItem.id !== undefined && cleanItem.id !== null && cleanItem.id !== ''
+        ? cleanItem.id
+        : Date.now();
+    const docId = String(_docId || normalizedId);
     const docRef = doc(db, REGISTRATIONS_COLLECTION, docId);
+    const nowIso = new Date().toISOString();
+    const payload = sanitizeForFirestore({
+      ...cleanItem,
+      id: normalizedId,
+      createdAt: cleanItem.createdAt || nowIso,
+      updatedAt: nowIso,
+    });
+
+    const writePromise = setDoc(docRef, payload, { merge: true });
+
+    // If offline, Firestore queues the write in IndexedDB and syncs automatically when back online.
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      writePromise.catch((error) => {
+        console.warn('Queued offline registration write encountered an error:', error);
+      });
+      return { id: normalizedId, _docId: docId, queuedOffline: true };
+    }
+
     try {
-      await setDoc(docRef, {
-        ...cleanItem,
-        id: cleanItem.id ?? (isNaN(Number(docId)) ? docId : Number(docId)),
-        updatedAt: new Date().toISOString(),
-      }, { merge: true });
+      await writePromise;
+      return { id: normalizedId, _docId: docId, queuedOffline: false };
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, `${REGISTRATIONS_COLLECTION}/${docId}`);
     }
@@ -122,7 +162,11 @@ export const firestoreService = {
   async saveSettings(settings: any): Promise<void> {
     const docRef = doc(db, SETTINGS_COLLECTION, SETTINGS_DOC_ID);
     try {
-      await setDoc(docRef, { ...settings, updatedAt: new Date().toISOString() }, { merge: true });
+      await setDoc(
+        docRef,
+        sanitizeForFirestore({ ...settings, updatedAt: new Date().toISOString() }),
+        { merge: true }
+      );
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, `${SETTINGS_COLLECTION}/${SETTINGS_DOC_ID}`);
     }
@@ -161,7 +205,15 @@ export const firestoreService = {
     const docId = String(_docId || cleanRombel.id || cleanRombel.name || Date.now());
     const docRef = doc(db, ROMBELS_COLLECTION, docId);
     try {
-      await setDoc(docRef, { ...cleanRombel, id: cleanRombel.id ?? docId, updatedAt: new Date().toISOString() }, { merge: true });
+      await setDoc(
+        docRef,
+        sanitizeForFirestore({
+          ...cleanRombel,
+          id: cleanRombel.id ?? docId,
+          updatedAt: new Date().toISOString(),
+        }),
+        { merge: true }
+      );
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, `${ROMBELS_COLLECTION}/${docId}`);
     }
@@ -213,7 +265,11 @@ export const firestoreService = {
     try {
       await setDoc(
         docRef,
-        { ...cleanGroup, id: cleanGroup.id ?? docId, updatedAt: new Date().toISOString() },
+        sanitizeForFirestore({
+          ...cleanGroup,
+          id: cleanGroup.id ?? docId,
+          updatedAt: new Date().toISOString(),
+        }),
         { merge: true }
       );
     } catch (error) {

@@ -9,6 +9,7 @@ import {
 import { firestoreService, initialDefaultSettings } from './services/firestoreService.ts';
 import { PWAInstallButton } from './components/PWAInstallButton.tsx';
 import { OfflineIndicator } from './components/OfflineIndicator.tsx';
+import { PWAUpdateNotifier } from './components/PWAUpdateNotifier.tsx';
 
 // --- UI COMPONENTS ---
 const Card = ({ children, className = "" }: any) => (
@@ -639,6 +640,57 @@ export default function App() {
     }
   };
 
+  // Explicit single-record save handler (create or update) directly to Firestore
+  const handleSavePendaftar = async (regItem: any) => {
+    setIsSyncing(true);
+    setSyncError(null);
+    const prevList = pendaftarRef.current;
+    const isEdit = regItem.id !== undefined && regItem.id !== null && regItem.id !== '';
+    const existingMaxId = prevList.reduce((max: number, item: any) => {
+      const num = Number(item.id);
+      return !isNaN(num) && num > max ? num : max;
+    }, 0);
+    const assignedId = isEdit ? regItem.id : Math.max(Date.now(), existingMaxId + 1);
+    const assignedDocId = String(regItem._docId || assignedId);
+    const recordToSave = {
+      ...regItem,
+      id: assignedId,
+      _docId: assignedDocId,
+    };
+
+    try {
+      const savedMeta = await firestoreService.saveRegistration(recordToSave);
+      const savedRecord = {
+        ...recordToSave,
+        id: savedMeta.id,
+        _docId: savedMeta._docId,
+      };
+      const latestList = pendaftarRef.current;
+      const existsInList = latestList.some(
+        (d: any) =>
+          String(d._docId ?? d.id) === String(savedRecord._docId) ||
+          String(d.id) === String(savedRecord.id)
+      );
+      const nextList = existsInList
+        ? latestList.map((d: any) =>
+            String(d._docId ?? d.id) === String(savedRecord._docId) ||
+            String(d.id) === String(savedRecord.id)
+              ? savedRecord
+              : d
+          )
+        : [...latestList, savedRecord];
+      pendaftarRef.current = nextList;
+      setPendaftar(nextList);
+      return savedMeta;
+    } catch (e) {
+      console.error('Error saving registration to Firebase:', e);
+      setSyncError('Gagal menyimpan data calon siswa ke database Firebase Firestore.');
+      throw e;
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
   // Explicit permanent delete handler for a single registration
   const handleDeletePendaftar = async (targetReg: any) => {
     setIsSyncing(true);
@@ -790,6 +842,7 @@ export default function App() {
       <>
         <LoginView onLoginSuccess={handleLoginSuccess} sessionMessage={sessionMessage} />
         <OfflineIndicator />
+        <PWAUpdateNotifier />
       </>
     );
   }
@@ -891,7 +944,7 @@ export default function App() {
             </div>
           )}
           {activeTab === 'dashboard' && <DashboardView data={pendaftar} rombels={rombels} setActiveTab={setActiveTab} settings={settings} />}
-          {activeTab === 'pendaftar' && <PendaftarView data={pendaftar} setData={handleSetPendaftar} onDelete={handleDeletePendaftar} />}
+          {activeTab === 'pendaftar' && <PendaftarView data={pendaftar} setData={handleSetPendaftar} onSave={handleSavePendaftar} onDelete={handleDeletePendaftar} />}
           {activeTab === 'kelompokujian' && <KelompokUjianView data={pendaftar} examGroups={examGroups} setExamGroups={handleSetExamGroups} />}
           {activeTab === 'seleksi' && <SeleksiView data={pendaftar} setData={handleSetPendaftar} settings={settings} setSettings={handleSetSettings} />}
           {activeTab === 'datafinal' && <DataFinalView data={pendaftar} settings={settings} setSettings={handleSetSettings} />}
@@ -934,6 +987,7 @@ export default function App() {
         </div>
       )}
       <OfflineIndicator />
+      <PWAUpdateNotifier />
     </div>
   );
 }
@@ -1129,12 +1183,32 @@ function DashboardView({ data, rombels, setActiveTab, settings }: any) {
   );
 }
 
-function PendaftarView({ data, setData, onDelete }: any) {
+function PendaftarView({ data, setData, onSave, onDelete }: any) {
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [step, setStep] = useState(1);
   const [searchTerm, setSearchTerm] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<any>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saveFeedback, setSaveFeedback] = useState<{ type: 'success' | 'offline'; text: string } | null>(null);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      window.__spmbHasUnsavedForm = isFormOpen;
+    }
+    return () => {
+      if (typeof window !== 'undefined') {
+        window.__spmbHasUnsavedForm = false;
+      }
+    };
+  }, [isFormOpen]);
+
+  useEffect(() => {
+    if (!saveFeedback) return;
+    const timer = window.setTimeout(() => setSaveFeedback(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [saveFeedback]);
   
   const initialForm: any = {
     regNumber: '', name: '', nickname: '', gender: '', birthPlace: '', birthDate: '',
@@ -1157,25 +1231,53 @@ function PendaftarView({ data, setData, onDelete }: any) {
   const eduOptions = [{value:'SD', label:'SD'}, {value:'SMP', label:'SMP'}, {value:'SMA/SMK', label:'SMA/SMK'}, {value:'D3', label:'D3'}, {value:'S1', label:'S1'}, {value:'S2', label:'S2'}, {value:'S3', label:'S3'}];
   const incomeOptions = [{value:'< Rp 1.000.000', label:'< Rp 1.000.000'}, {value:'Rp 1.000.000 - Rp 3.000.000', label:'Rp 1.000.000 - Rp 3.000.000'}, {value:'Rp 3.000.000 - Rp 5.000.000', label:'Rp 3.000.000 - Rp 5.000.000'}, {value:'> Rp 5.000.000', label:'> Rp 5.000.000'}];
 
-  const filteredData = data.filter((d: any) => d.name.toLowerCase().includes(searchTerm.toLowerCase()) || d.regNumber.toLowerCase().includes(searchTerm.toLowerCase()));
+  const filteredData = data.filter((d: any) => (d.name || '').toLowerCase().includes(searchTerm.toLowerCase()) || (d.regNumber || '').toLowerCase().includes(searchTerm.toLowerCase()));
 
-  const handleSubmit = (e: any) => {
+  const handleSubmit = async (e: any) => {
     e.preventDefault();
+    setSaveError(null);
     if (step < 3) {
       setStep(step + 1);
       return;
     }
-    // Final Save or Update
-    if (formData.id !== undefined && formData.id !== null && formData.id !== '') {
-      setData(data.map((d: any) => String(d.id) === String(formData.id) ? formData : d));
-    } else {
-      const numericIds = data.map((d: any) => Number(d.id)).filter((n: number) => !isNaN(n));
-      const newId = numericIds.length ? Math.max(...numericIds) + 1 : Date.now();
-      setData([...data, { ...formData, id: newId }]);
+    if (isSaving) return;
+
+    setIsSaving(true);
+    try {
+      let queuedOffline = false;
+      if (onSave) {
+        const result = await onSave(formData);
+        queuedOffline = Boolean(result?.queuedOffline);
+      } else if (formData.id !== undefined && formData.id !== null && formData.id !== '') {
+        await setData((prevData: any[]) =>
+          prevData.map((d: any) => String(d.id) === String(formData.id) ? formData : d)
+        );
+      } else {
+        const numericIds = data.map((d: any) => Number(d.id)).filter((n: number) => !isNaN(n));
+        const newId = Math.max(Date.now(), numericIds.length ? Math.max(...numericIds) + 1 : 0);
+        await setData((prevData: any[]) => [...prevData, { ...formData, id: newId }]);
+      }
+
+      setIsFormOpen(false);
+      setStep(1);
+      setFormData(initialForm);
+      setSaveFeedback(
+        queuedOffline
+          ? {
+              type: 'offline',
+              text: 'Data tersimpan di perangkat (Mode Offline) dan akan otomatis dikirim ke database saat internet aktif kembali.',
+            }
+          : {
+              type: 'success',
+              text: 'Data calon siswa baru berhasil tersimpan ke database.',
+            }
+      );
+    } catch (err) {
+      console.error('Failed to save student registration:', err);
+      setSaveError('Gagal menyimpan data ke database. Periksa koneksi internet Anda lalu klik "Simpan Pendaftar" kembali.');
+    } finally {
+      setIsSaving(false);
     }
-    setIsFormOpen(false);
-    setStep(1);
-    setFormData(initialForm);
   };
 
   const handleEdit = (reg: any) => {
@@ -1194,6 +1296,7 @@ function PendaftarView({ data, setData, onDelete }: any) {
       docs: { ...initialForm.docs, ...(reg.docs || {}) }
     });
     setStep(1);
+    setSaveError(null);
     setIsFormOpen(true);
   };
 
@@ -1231,14 +1334,27 @@ function PendaftarView({ data, setData, onDelete }: any) {
   };
 
   if (isFormOpen) {
+    const isEditingRecord = formData.id !== undefined && formData.id !== null && formData.id !== '';
     return (
       <div className="space-y-6 animate-in slide-in-from-right-8 duration-300">
         <div className="flex justify-between items-center bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
-          <h2 className="text-xl font-bold text-slate-800">Pendaftar Baru</h2>
-          <Button variant="ghost" onClick={() => { setIsFormOpen(false); setStep(1); setFormData(initialForm); }} className="text-rose-600 hover:bg-rose-50">
+          <h2 className="text-xl font-bold text-slate-800">{isEditingRecord ? 'Edit Data Pendaftar' : 'Pendaftar Baru'}</h2>
+          <Button variant="ghost" disabled={isSaving} onClick={() => { setIsFormOpen(false); setStep(1); setSaveError(null); setFormData(initialForm); }} className="text-rose-600 hover:bg-rose-50">
             <X size={20} /> Batal
           </Button>
         </div>
+
+        {saveError && (
+          <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 flex items-center justify-between text-rose-700 text-sm">
+            <div className="flex items-center space-x-2.5">
+              <AlertCircle size={18} className="flex-shrink-0" />
+              <span className="font-medium">{saveError}</span>
+            </div>
+            <button type="button" onClick={() => setSaveError(null)} className="text-rose-500 hover:text-rose-700">
+              <X size={16} />
+            </button>
+          </div>
+        )}
 
         <div className="flex gap-2">
           {[1, 2, 3].map(s => (
@@ -1455,11 +1571,13 @@ function PendaftarView({ data, setData, onDelete }: any) {
 
             <div className="p-6 bg-slate-50 border-t border-slate-100 flex justify-between items-center rounded-b-xl">
               {step > 1 ? (
-                <Button type="button" variant="outline" onClick={() => setStep(step - 1)} className="text-slate-600"><ChevronLeft size={18} className="mr-1" /> Sebelumnya</Button>
+                <Button type="button" variant="outline" disabled={isSaving} onClick={() => setStep(step - 1)} className="text-slate-600"><ChevronLeft size={18} className="mr-1" /> Sebelumnya</Button>
               ) : <div></div>}
               
               {step === 3 ? (
-                <Button type="submit" className="bg-blue-600 hover:bg-blue-700 ml-auto text-white shadow-md"><Save size={18} className="mr-2" /> Simpan Pendaftar</Button>
+                <Button type="submit" disabled={isSaving} className="bg-blue-600 hover:bg-blue-700 ml-auto text-white shadow-md">
+                  <Save size={18} className="mr-2" /> {isSaving ? 'Menyimpan ke Database...' : 'Simpan Pendaftar'}
+                </Button>
               ) : (
                 <Button type="submit" className="ml-auto bg-slate-800 hover:bg-slate-900 text-white">Selanjutnya <ChevronRight size={18} className="ml-1" /></Button>
               )}
@@ -1472,6 +1590,28 @@ function PendaftarView({ data, setData, onDelete }: any) {
 
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
+      {saveFeedback && (
+        <div
+          className={`p-3.5 rounded-xl border flex items-center justify-between text-sm ${
+            saveFeedback.type === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : 'bg-amber-50 border-amber-200 text-amber-800'
+          }`}
+        >
+          <div className="flex items-center space-x-2.5">
+            {saveFeedback.type === 'success' ? (
+              <CheckCircle size={18} className="flex-shrink-0 text-emerald-600" />
+            ) : (
+              <AlertCircle size={18} className="flex-shrink-0 text-amber-600" />
+            )}
+            <span className="font-medium">{saveFeedback.text}</span>
+          </div>
+          <button type="button" onClick={() => setSaveFeedback(null)} className="opacity-70 hover:opacity-100">
+            <X size={16} />
+          </button>
+        </div>
+      )}
+
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div className="relative w-full sm:w-80">
           <div className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-slate-400">
@@ -1487,7 +1627,7 @@ function PendaftarView({ data, setData, onDelete }: any) {
           <Button variant="outline" onClick={handleExport} className="w-full sm:w-auto text-emerald-700 border-emerald-200 hover:bg-emerald-50">
             <Download size={18} className="mr-2" /> Export Excel
           </Button>
-          <Button onClick={() => setIsFormOpen(true)} className="w-full sm:w-auto">
+          <Button onClick={() => { setFormData(initialForm); setStep(1); setSaveError(null); setIsFormOpen(true); }} className="w-full sm:w-auto">
             <Plus size={18} className="mr-2" /> Tambah Pendaftar
           </Button>
         </div>
@@ -1586,7 +1726,7 @@ function SeleksiView({ data, setData, settings }: any) {
       return;
     }
     setQuotaAlert(null);
-    setData(data.map((d: any) => (d.id === id ? { ...d, status: newStatus } : d)));
+    setData((prevData: any[]) => prevData.map((d: any) => (String(d.id) === String(id) ? { ...d, status: newStatus } : d)));
   };
 
   return (
